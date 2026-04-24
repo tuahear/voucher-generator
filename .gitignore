@@ -1,0 +1,13 @@
+node_modules/
+dist/
+dist-types/
+.vite/
+coverage/
+*.tsbuildinfo
+
+# Private local workbook fixtures; never commit customer data.
+local-fixtures/
+fixtures-local/
+*.local.xlsx
+*.xlsx
+*.xlsm

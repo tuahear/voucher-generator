@@ -1,0 +1,12 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "baseUrl": ".",
+    "paths": {
+      "@voucher-generator/core": ["../../packages/core/src/index.ts"]
+    },
+    "noEmit": false
+  },
+  "include": ["src/**/*.ts"]
+}
