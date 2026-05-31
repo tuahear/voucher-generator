@@ -55,6 +55,34 @@ export interface ProcessOptions {
   fileName?: string;
 }
 
+export interface FileInput {
+  buffer: WorkbookInput;
+  fileName?: string;
+}
+
+export interface FileSummary {
+  fileName: string;
+  formatLabel: string;
+  recordCount: number;
+}
+
+export interface MergedPreview {
+  files: FileSummary[];
+  recordCount: number;
+  dateRange?: {
+    from: string;
+    to: string;
+  };
+  totalAmount: number;
+  missingVendorCount: number;
+}
+
+export interface MergedResult {
+  preview: MergedPreview;
+  records: VoucherLine[];
+  outputBuffer: ArrayBuffer;
+}
+
 type WorkbookInput = ArrayBuffer | Uint8Array;
 
 type HeaderMap = Record<string, number>;
@@ -144,6 +172,80 @@ export async function processWorkbook(
     ...parsed,
     preview: buildPreview(parsed),
     outputBuffer
+  };
+}
+
+// Each file is detected and priced against its own Master, then the resolved
+// records are merged. A shared product name can therefore carry a different
+// price per file — the price baked into each record is kept.
+async function parseWorkbooks(
+  inputs: FileInput[]
+): Promise<{ records: VoucherLine[]; files: FileSummary[] }> {
+  const records: VoucherLine[] = [];
+  const files: FileSummary[] = [];
+
+  let fileIndex = 0;
+  for (const input of inputs) {
+    const fileName = input.fileName ?? `File ${fileIndex + 1}`;
+    let parsed: ParsedWorkbook;
+    try {
+      parsed = await parseWorkbook(input.buffer, { fileName: input.fileName });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(`${fileName}: ${message}`);
+    }
+
+    // Offset each file's order so records keep their per-file sequence within a
+    // shared day after the global sort.
+    for (const record of parsed.records) {
+      records.push({ ...record, sourceOrder: fileIndex * 1_000_000 + record.sourceOrder });
+    }
+    files.push({
+      fileName,
+      formatLabel: parsed.detection.formatLabel,
+      recordCount: parsed.records.length
+    });
+    fileIndex += 1;
+  }
+
+  return { records, files };
+}
+
+export async function previewWorkbooks(inputs: FileInput[]): Promise<MergedPreview> {
+  const { records, files } = await parseWorkbooks(inputs);
+  return buildMergedPreview(records, files);
+}
+
+export async function processWorkbooks(inputs: FileInput[]): Promise<MergedResult> {
+  const { records, files } = await parseWorkbooks(inputs);
+  const outputWorkbook = buildVoucherWorkbook(records);
+  const outputBuffer = toArrayBuffer(await outputWorkbook.xlsx.writeBuffer());
+
+  return {
+    preview: buildMergedPreview(records, files),
+    records,
+    outputBuffer
+  };
+}
+
+function buildMergedPreview(records: VoucherLine[], files: FileSummary[]): MergedPreview {
+  const dates = records.map((record) => record.date).sort();
+  const totalAmount = records.reduce(
+    (sum, record) => sum + record.quantity * record.unitPrice,
+    0
+  );
+  return {
+    files,
+    recordCount: records.length,
+    dateRange:
+      dates.length > 0
+        ? {
+            from: dates[0]!,
+            to: dates[dates.length - 1]!
+          }
+        : undefined,
+    totalAmount,
+    missingVendorCount: records.filter((record) => !record.vendor).length
   };
 }
 

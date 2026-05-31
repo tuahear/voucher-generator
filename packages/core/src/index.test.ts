@@ -6,6 +6,7 @@ import {
   buildVoucherWorkbook,
   parseWorkbook,
   processWorkbook,
+  processWorkbooks,
   voucherNumber,
   type VoucherLine
 } from "./index";
@@ -230,6 +231,47 @@ describe("voucher processor", () => {
     ]);
   });
 
+  it("merges multiple files, keeping each file's own price for shared names", async () => {
+    const a = await toBytes(
+      format1Workbook({
+        date: new Date(2025, 10, 1),
+        code: 1001,
+        name: "สินค้า X",
+        qty: 2,
+        unit: "กก.",
+        vendor: "ร้าน A",
+        price: 10
+      })
+    );
+    const b = await toBytes(
+      format1Workbook({
+        date: new Date(2025, 10, 5),
+        code: 2001,
+        name: "สินค้า X",
+        qty: 3,
+        unit: "ชิ้น",
+        vendor: "ร้าน B",
+        price: 100
+      })
+    );
+
+    const result = await processWorkbooks([
+      { buffer: a, fileName: "shop-a-Nov68.xlsx" },
+      { buffer: b, fileName: "shop-b-Nov68.xlsx" }
+    ]);
+
+    expect(result.preview.files).toHaveLength(2);
+    expect(result.preview.recordCount).toBe(2);
+    expect(result.preview.totalAmount).toBe(320);
+    expect(result.preview.dateRange).toEqual({ from: "2025-11-01", to: "2025-11-05" });
+    expect(result.records.map((record) => ({ date: record.date, unitPrice: record.unitPrice }))).toEqual(
+      [
+        { date: "2025-11-01", unitPrice: 10 },
+        { date: "2025-11-05", unitPrice: 100 }
+      ]
+    );
+  });
+
   it("renders Thai baht text", () => {
     expect(bahtText(0)).toBe("ศูนย์บาทถ้วน");
     expect(bahtText(34131.5)).toBe("สามหมื่นสี่พันหนึ่งร้อยสามสิบเอ็ดบาทห้าสิบสตางค์");
@@ -244,6 +286,42 @@ async function toBytes(workbook: ExcelJS.Workbook): Promise<Uint8Array> {
 async function loadOutput(buffer: ArrayBuffer): Promise<ExcelJS.Workbook> {
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(buffer as never);
+  return workbook;
+}
+
+function format1Workbook(opts: {
+  date: Date;
+  code: number;
+  name: string;
+  qty: number;
+  unit: string;
+  vendor: string;
+  price: number;
+}): ExcelJS.Workbook {
+  const workbook = new ExcelJS.Workbook();
+  const template = workbook.addWorksheet("Template");
+  template.addRow(["Date", "Item", "Des", "Qun", "Unit"]);
+  template.addRow([opts.date, opts.code, opts.name, opts.qty, opts.unit]);
+
+  const master = workbook.addWorksheet("Master data");
+  master.getRow(3).values = [
+    undefined,
+    "ร้านค้า",
+    "รหัส",
+    "รายการ",
+    "หน่วย",
+    "ร้านค้า",
+    "ราคาซื้อ"
+  ];
+  master.getRow(4).values = [
+    undefined,
+    "",
+    opts.code,
+    opts.name,
+    opts.unit,
+    opts.vendor,
+    opts.price
+  ];
   return workbook;
 }
 
