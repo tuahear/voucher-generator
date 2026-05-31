@@ -314,10 +314,6 @@ function parseFormat1(
     const vendor = matched?.vendor ?? "";
     const unitPrice = matched?.price ?? 0;
 
-    if (!vendor) {
-      warnings.push(`Missing vendor for ${description} at ${data.sheet.name}!${rowNumber}.`);
-    }
-
     records.push({
       date,
       itemCode,
@@ -393,7 +389,6 @@ function parseDayColumnFormat(
 
       const itemCode = cleanCode(row.getCell(header.columns.itemCode).value);
       const unit = cleanText(row.getCell(header.columns.unit).value);
-      const rowPrice = readNumber(row.getCell(header.columns.price).value);
       const typedKey = `${normaliseType(vatType)}:${keyOf(description)}`;
       const typedLooseKey = `${normaliseType(vatType)}:${looseKeyOf(description)}`;
       const matched =
@@ -402,11 +397,7 @@ function parseDayColumnFormat(
         lookup.byTypeLooseDescription.get(typedLooseKey) ??
         lookup.byLooseDescription.get(looseKeyOf(description));
       const vendor = matched?.vendor ?? "";
-      const unitPrice = rowPrice ?? matched?.price ?? 0;
-
-      if (!vendor) {
-        warnings.push(`Missing vendor for ${description} at ${sheet.name}!${rowNumber}.`);
-      }
+      const unitPrice = matched?.price ?? 0;
 
       for (const [column, day] of header.dayColumns) {
         const quantity = readNumber(row.getCell(column).value);
