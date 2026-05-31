@@ -520,15 +520,23 @@ function findDayHeader(sheet: ExcelJS.Worksheet) {
       continue;
     }
 
+    // Day columns form one contiguous block to the right of the price column.
+    // Stop at the first gap so trailing summary/helper columns (e.g. รวมเงิน/วัน,
+    // รายการฝาก) whose headers also resolve to day numbers are not double-counted.
     const dayColumns: Array<[number, number]> = [];
     row.eachCell({ includeEmpty: false }, (cell, column) => {
       if (column <= price) {
         return;
       }
       const day = readInteger(cell.value);
-      if (day && day >= 1 && day <= 31) {
-        dayColumns.push([column, day]);
+      if (!day || day < 1 || day > 31) {
+        return;
       }
+      const previousColumn = dayColumns[dayColumns.length - 1]?.[0];
+      if (previousColumn !== undefined && column !== previousColumn + 1) {
+        return;
+      }
+      dayColumns.push([column, day]);
     });
 
     if (dayColumns.length > 0) {

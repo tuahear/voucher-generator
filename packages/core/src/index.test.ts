@@ -181,6 +181,55 @@ describe("voucher processor", () => {
     expect(text(69, 1)).toContain("รายการข้างต้นนี้");
   });
 
+  it("ignores trailing summary columns that repeat day numbers", async () => {
+    const workbook = new ExcelJS.Workbook();
+    const master = workbook.addWorksheet("Master");
+    master.addRow(["รายการสินค้า", "ร้านค้าที่ซื้อ", "ราคาซื้อ"]);
+    master.addRow(["วัตถุดิบ A", "ร้าน A", 20]);
+
+    const data = workbook.addWorksheet("รวมยอด01");
+    const header: unknown[] = [
+      undefined,
+      "รหัสสินค้า",
+      "V/N",
+      "ลำดับที่",
+      "รายการวัตถุดิบ",
+      "หน่วยนับ",
+      "จำนวน",
+      "ราคาต่อหน่วย(บาท)",
+      "รวมเงิน (บาท)",
+      3,
+      4
+    ];
+    header[14] = 3; // summary column after a gap repeats day 3
+    data.getRow(3).values = header as ExcelJS.CellValue[];
+
+    const row: unknown[] = [undefined, "001", "N", 1, "วัตถุดิบ A", "กก.", 5, 20, 100, 2, 7];
+    row[14] = 99; // would be double-counted as day 3 by a greedy collector
+    data.getRow(4).values = row as ExcelJS.CellValue[];
+
+    const parsed = await parseWorkbook(await toBytes(workbook), {
+      fileName: "sample-Nov68.xlsx"
+    });
+
+    expect(parsed.records.map(pickCore)).toEqual([
+      {
+        date: "2025-11-03",
+        description: "วัตถุดิบ A",
+        quantity: 2,
+        unitPrice: 20,
+        vendor: "ร้าน A"
+      },
+      {
+        date: "2025-11-04",
+        description: "วัตถุดิบ A",
+        quantity: 7,
+        unitPrice: 20,
+        vendor: "ร้าน A"
+      }
+    ]);
+  });
+
   it("renders Thai baht text", () => {
     expect(bahtText(0)).toBe("ศูนย์บาทถ้วน");
     expect(bahtText(34131.5)).toBe("สามหมื่นสี่พันหนึ่งร้อยสามสิบเอ็ดบาทห้าสิบสตางค์");
