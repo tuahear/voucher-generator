@@ -3,8 +3,10 @@ import { describe, expect, it } from "vitest";
 import {
   OUTPUT_SHEET_NAMES,
   bahtText,
+  buildVoucherWorkbook,
   parseWorkbook,
   processWorkbook,
+  voucherNumber,
   type VoucherLine
 } from "./index";
 
@@ -144,6 +146,39 @@ describe("voucher processor", () => {
         vendor: "ร้าน A"
       }
     ]);
+  });
+
+  it("numbers vouchers by Buddhist date code", () => {
+    expect(voucherNumber("2025-11-01")).toBe("681101");
+    expect(voucherNumber("2025-01-09")).toBe("680109");
+  });
+
+  it("shows header once and footer/sum once for a multi-page day", () => {
+    const lines: VoucherLine[] = Array.from({ length: 30 }, (_, index) => ({
+      date: "2025-11-01",
+      description: `item ${index + 1}`,
+      quantity: 1,
+      unit: "ชิ้น",
+      unitPrice: 10,
+      vendor: "ร้าน A",
+      sourceSheet: "Template",
+      sourceRow: index + 2,
+      sourceOrder: index
+    }));
+
+    const sheet = buildVoucherWorkbook(lines).getWorksheet(OUTPUT_SHEET_NAMES.vouchers)!;
+    const text = (row: number, col: number) => String(sheet.getCell(row, col).value ?? "");
+
+    // Page 1 (rows 1-36): header present, no sum, no footer.
+    expect(text(1, 2)).toBe("Company Name");
+    expect(text(1, 7)).toBe("เลขที่ MK 681101");
+    expect(sheet.getCell(32, 7).value).toBeNull();
+    expect(text(33, 1)).toBe("");
+
+    // Page 2 (base 36): no header, sum of both pages, footer present.
+    expect(text(37, 2)).toBe("");
+    expect(sheet.getCell(68, 7).value).toBe(300);
+    expect(text(69, 1)).toContain("รายการข้างต้นนี้");
   });
 
   it("renders Thai baht text", () => {

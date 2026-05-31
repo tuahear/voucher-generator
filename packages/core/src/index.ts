@@ -170,7 +170,7 @@ export function buildVoucherWorkbook(records: VoucherLine[]): ExcelJS.Workbook {
   writeVoucherBlocks(vouchers, records);
 
   const summary = workbook.addWorksheet(OUTPUT_SHEET_NAMES.summary);
-  writeSummarySheet(summary, collectVoucherChunks(records));
+  writeSummarySheet(summary, collectDayGroups(records));
 
   return workbook;
 }
@@ -178,6 +178,17 @@ export function buildVoucherWorkbook(records: VoucherLine[]): ExcelJS.Workbook {
 export function formatThaiVoucherDate(isoDate: string): string {
   const { day, month, buddhistYear } = dateParts(isoDate);
   return `${day}/${month}/${buddhistYear}`;
+}
+
+// Voucher number is the Buddhist date code [shortYear][month][day], e.g. 2025-11-01 -> "681101".
+export function voucherNumber(isoDate: string): string {
+  const { day, month, buddhistYear } = dateParts(isoDate);
+  const shortYear = String(buddhistYear).slice(-2);
+  return `${shortYear}${pad2(month)}${pad2(day)}`;
+}
+
+function pad2(value: number): string {
+  return String(value).padStart(2, "0");
 }
 
 export function bahtText(amount: number): string {
@@ -642,97 +653,104 @@ function buildPreview(parsed: ParsedWorkbook): WorkbookPreview {
   };
 }
 
-interface VoucherChunk {
+interface DayGroup {
   sequence: number;
   date: string;
-  startIndex: number;
+  mkNumber: string;
   lines: VoucherLine[];
   total: number;
 }
 
-function collectVoucherChunks(records: VoucherLine[]): VoucherChunk[] {
-  const sorted = [...records].sort(compareVoucherLines);
-  const chunks: VoucherChunk[] = [];
-  let activeDate = "";
-  let dateIndex = 0;
-  let currentLines: VoucherLine[] = [];
+interface VoucherPage {
+  base: number;
+  day: DayGroup;
+  lines: VoucherLine[];
+  startSerial: number;
+  isFirstPage: boolean;
+  isLastPage: boolean;
+}
 
-  const flush = () => {
-    if (currentLines.length === 0) {
-      return;
-    }
-    chunks.push({
-      sequence: chunks.length + 1,
-      date: activeDate,
-      startIndex: dateIndex - currentLines.length + 1,
-      lines: currentLines,
-      total: sumLines(currentLines)
-    });
-    currentLines = [];
-  };
+function collectDayGroups(records: VoucherLine[]): DayGroup[] {
+  const sorted = [...records].sort(compareVoucherLines);
+  const groups: DayGroup[] = [];
 
   for (const record of sorted) {
-    if (record.date !== activeDate) {
-      flush();
-      activeDate = record.date;
-      dateIndex = 0;
+    const current = groups[groups.length - 1];
+    if (!current || current.date !== record.date) {
+      groups.push({
+        sequence: groups.length + 1,
+        date: record.date,
+        mkNumber: voucherNumber(record.date),
+        lines: [record],
+        total: 0
+      });
+    } else {
+      current.lines.push(record);
     }
-    if (currentLines.length === ITEMS_PER_VOUCHER) {
-      flush();
-    }
-    dateIndex += 1;
-    currentLines.push(record);
   }
-  flush();
 
-  return chunks;
+  for (const group of groups) {
+    group.total = sumLines(group.lines);
+  }
+
+  return groups;
 }
 
 function writeVoucherBlocks(sheet: ExcelJS.Worksheet, records: VoucherLine[]): void {
-  const chunks = collectVoucherChunks(records);
-  if (chunks.length === 0) {
+  const days = collectDayGroups(records);
+  if (days.length === 0) {
     writeEmptyVoucher(sheet);
     return;
   }
 
-  for (const chunk of chunks) {
-    writeVoucherBlock(sheet, chunk);
+  let pageIndex = 0;
+  for (const day of days) {
+    const pageCount = Math.max(1, Math.ceil(day.lines.length / ITEMS_PER_VOUCHER));
+    for (let page = 0; page < pageCount; page += 1) {
+      const start = page * ITEMS_PER_VOUCHER;
+      writeVoucherPage(sheet, {
+        base: pageIndex * VOUCHER_BLOCK_HEIGHT,
+        day,
+        lines: day.lines.slice(start, start + ITEMS_PER_VOUCHER),
+        startSerial: start + 1,
+        isFirstPage: page === 0,
+        isLastPage: page === pageCount - 1
+      });
+      pageIndex += 1;
+    }
   }
 }
 
-function writeVoucherBlock(sheet: ExcelJS.Worksheet, chunk: VoucherChunk): void {
-  const base = (chunk.sequence - 1) * VOUCHER_BLOCK_HEIGHT;
-  const { day, month, buddhistYear } = dateParts(chunk.date);
-  const shortYear = String(buddhistYear).slice(-2);
+function writeVoucherPage(sheet: ExcelJS.Worksheet, page: VoucherPage): void {
+  const { base, day, lines, startSerial, isFirstPage, isLastPage } = page;
+  const { day: dayOfMonth, month, buddhistYear } = dateParts(day.date);
 
-  mergeSafe(sheet, base + 1, 2, base + 1, 4);
-  mergeSafe(sheet, base + 2, 2, base + 2, 7);
-  mergeSafe(sheet, base + 3, 1, base + 3, 6);
-  mergeSafe(sheet, base + 4, 1, base + 4, 3);
-  mergeSafe(sheet, base + 4, 7, base + 4, 8);
-  mergeSafe(sheet, base + 32, 2, base + 32, 5);
-  mergeSafe(sheet, base + 33, 1, base + 33, 8);
-  mergeSafe(sheet, base + 35, 2, base + 35, 4);
-  mergeSafe(sheet, base + 35, 5, base + 35, 7);
+  // Header — only on the first page of the day.
+  if (isFirstPage) {
+    mergeSafe(sheet, base + 1, 2, base + 1, 4);
+    mergeSafe(sheet, base + 2, 2, base + 2, 7);
+    mergeSafe(sheet, base + 3, 1, base + 3, 6);
+    mergeSafe(sheet, base + 4, 1, base + 4, 3);
+    mergeSafe(sheet, base + 4, 7, base + 4, 8);
 
-  setCell(sheet, base + 1, 2, COMPANY, { bold: true, size: 12 });
-  setCell(sheet, base + 1, 5, "ใบเบิกเงินสด", { bold: true, size: 14 });
-  setCell(sheet, base + 1, 7, `เลขที่ MK ${shortYear}/${month}-${chunk.sequence}`, {
-    bold: true
-  });
-  setCell(sheet, base + 1, 8, chunk.sequence);
-  setCell(sheet, base + 2, 2, ADDRESS);
-  setCell(sheet, base + 2, 12, "Date");
-  setCell(sheet, base + 2, 13, "Moth");
-  setCell(sheet, base + 2, 14, "Year");
-  setCell(sheet, base + 3, 1, REQUESTER);
-  setCell(sheet, base + 3, 7, formatThaiVoucherDate(chunk.date));
-  setCell(sheet, base + 3, 12, day);
-  setCell(sheet, base + 3, 13, month);
-  setCell(sheet, base + 3, 14, buddhistYear);
-  setCell(sheet, base + 4, 1, "จาก................");
-  setCell(sheet, base + 4, 7, "ดังรายการดังต่อไปนี้.....");
+    setCell(sheet, base + 1, 2, COMPANY, { bold: true, size: 12 });
+    setCell(sheet, base + 1, 5, "ใบเบิกเงินสด", { bold: true, size: 14 });
+    setCell(sheet, base + 1, 7, `เลขที่ MK ${day.mkNumber}`, { bold: true });
+    setCell(sheet, base + 1, 8, Number(day.mkNumber));
+    setCell(sheet, base + 2, 2, ADDRESS);
+    setCell(sheet, base + 2, 12, "Date");
+    setCell(sheet, base + 2, 13, "Moth");
+    setCell(sheet, base + 2, 14, "Year");
+    setCell(sheet, base + 3, 1, REQUESTER);
+    setCell(sheet, base + 3, 7, formatThaiVoucherDate(day.date));
+    setCell(sheet, base + 3, 12, dayOfMonth);
+    setCell(sheet, base + 3, 13, month);
+    setCell(sheet, base + 3, 14, buddhistYear);
+    setCell(sheet, base + 4, 1, "จาก................");
+    setCell(sheet, base + 4, 7, "ดังรายการดังต่อไปนี้.....");
+  }
 
+  // Table header — on every page.
   const visibleHeaders = [
     "ลำดับ",
     "ร้านค้า",
@@ -760,11 +778,12 @@ function writeVoucherBlock(sheet: ExcelJS.Worksheet, chunk: VoucherChunk): void 
   setCell(sheet, base + 6, 13, "(บาท)");
   setCell(sheet, base + 6, 15, "(บาท)");
 
+  // Item rows — on every page.
   let previousVendor = "";
   for (let offset = 0; offset < ITEMS_PER_VOUCHER; offset += 1) {
     const rowNumber = base + 7 + offset;
-    const line = chunk.lines[offset];
-    const serial = chunk.startIndex + offset;
+    const line = lines[offset];
+    const serial = startSerial + offset;
     const helperIndex = ITEMS_PER_VOUCHER - offset;
     setCell(sheet, rowNumber, 1, line ? serial : "");
     setCell(sheet, rowNumber, 9, line ? helperIndex : "");
@@ -791,42 +810,52 @@ function writeVoucherBlock(sheet: ExcelJS.Worksheet, chunk: VoucherChunk): void 
     previousVendor = line.vendor;
   }
 
-  setCell(sheet, base + 32, 1, "ตัวอักษร", { bold: true });
-  setCell(sheet, base + 32, 2, bahtText(chunk.total));
-  setCell(sheet, base + 32, 6, "รวมทั้งสิ้น", { bold: true });
-  setCell(sheet, base + 32, 7, chunk.total, { bold: true });
-  setCell(sheet, base + 32, 18, chunk.sequence);
-  setCell(sheet, base + 32, 19, formatThaiVoucherDate(chunk.date));
-  setCell(sheet, base + 32, 20, chunk.total);
-  setCell(sheet, base + 33, 1, DISCLAIMER);
-  setCell(sheet, base + 35, 2, SIGNATURE);
-  setCell(sheet, base + 35, 5, APPROVER);
+  // Sum row + footer — only on the last page of the day; total spans all pages.
+  if (isLastPage) {
+    mergeSafe(sheet, base + 32, 2, base + 32, 5);
+    mergeSafe(sheet, base + 33, 1, base + 33, 8);
+    mergeSafe(sheet, base + 35, 2, base + 35, 4);
+    mergeSafe(sheet, base + 35, 5, base + 35, 7);
 
-  styleVoucherBlock(sheet, base);
+    setCell(sheet, base + 32, 1, "ตัวอักษร", { bold: true });
+    setCell(sheet, base + 32, 2, bahtText(day.total));
+    setCell(sheet, base + 32, 6, "รวมทั้งสิ้น", { bold: true });
+    setCell(sheet, base + 32, 7, day.total, { bold: true });
+    setCell(sheet, base + 32, 18, day.sequence);
+    setCell(sheet, base + 32, 19, formatThaiVoucherDate(day.date));
+    setCell(sheet, base + 32, 20, day.total);
+    setCell(sheet, base + 33, 1, DISCLAIMER);
+    setCell(sheet, base + 35, 2, SIGNATURE);
+    setCell(sheet, base + 35, 5, APPROVER);
+  }
+
+  styleVoucherBlock(sheet, base, isLastPage);
 }
 
 function writeEmptyVoucher(sheet: ExcelJS.Worksheet): void {
-  writeVoucherBlock(sheet, {
-    sequence: 1,
-    date: isoFromBuddhistDate(1, 1, 2568),
-    startIndex: 1,
+  const date = isoFromBuddhistDate(1, 1, 2568);
+  writeVoucherPage(sheet, {
+    base: 0,
+    day: { sequence: 1, date, mkNumber: voucherNumber(date), lines: [], total: 0 },
     lines: [],
-    total: 0
+    startSerial: 1,
+    isFirstPage: true,
+    isLastPage: true
   });
 }
 
-function writeSummarySheet(sheet: ExcelJS.Worksheet, chunks: VoucherChunk[]): void {
+function writeSummarySheet(sheet: ExcelJS.Worksheet, days: DayGroup[]): void {
   sheet.columns = [
-    { header: "ลำดับ", key: "sequence", width: 12 },
+    { header: "เลขที่ MK", key: "mkNumber", width: 12 },
     { header: "วันที่", key: "date", width: 16 },
     { header: "รวมเงิน", key: "total", width: 16 }
   ];
   sheet.getRow(1).font = { bold: true };
-  for (const chunk of chunks) {
+  for (const day of days) {
     sheet.addRow({
-      sequence: chunk.sequence,
-      date: formatThaiVoucherDate(chunk.date),
-      total: chunk.total
+      mkNumber: day.mkNumber,
+      date: formatThaiVoucherDate(day.date),
+      total: day.total
     });
   }
   sheet.getColumn(3).numFmt = '#,##0.00';
@@ -843,7 +872,10 @@ function configureVoucherColumns(sheet: ExcelJS.Worksheet): void {
   });
 }
 
-function styleVoucherBlock(sheet: ExcelJS.Worksheet, base: number): void {
+function styleVoucherBlock(sheet: ExcelJS.Worksheet, base: number, isLastPage: boolean): void {
+  // The sum row (base + 32) only belongs to the table on the day's last page.
+  const tableBottom = isLastPage ? base + 32 : base + 31;
+
   for (let rowNumber = base + 1; rowNumber <= base + VOUCHER_BLOCK_HEIGHT; rowNumber += 1) {
     const row = sheet.getRow(rowNumber);
     row.height = rowNumber === base + 33 ? 22 : 18;
@@ -858,13 +890,14 @@ function styleVoucherBlock(sheet: ExcelJS.Worksheet, base: number): void {
     }
   }
 
-  for (let row = base + 5; row <= base + 32; row += 1) {
+  for (let row = base + 5; row <= tableBottom; row += 1) {
     for (let col = 1; col <= 8; col += 1) {
       sheet.getCell(row, col).border = thinBorder();
     }
   }
 
-  for (const row of [base + 5, base + 6, base + 32]) {
+  const fillRows = isLastPage ? [base + 5, base + 6, base + 32] : [base + 5, base + 6];
+  for (const row of fillRows) {
     for (let col = 1; col <= 8; col += 1) {
       sheet.getCell(row, col).fill = {
         type: "pattern",
@@ -874,13 +907,12 @@ function styleVoucherBlock(sheet: ExcelJS.Worksheet, base: number): void {
     }
   }
 
-  for (let row = base + 7; row <= base + 32; row += 1) {
+  for (let row = base + 7; row <= tableBottom; row += 1) {
     sheet.getCell(row, 4).numFmt = '#,##0.###';
     sheet.getCell(row, 6).numFmt = '#,##0.00';
     sheet.getCell(row, 7).numFmt = '#,##0.00';
   }
 
-  sheet.getCell(base + 32, 7).numFmt = '#,##0.00';
   sheet.pageSetup.printArea = `A1:H${base + VOUCHER_BLOCK_HEIGHT}`;
 }
 
