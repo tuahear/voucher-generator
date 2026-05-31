@@ -37,7 +37,6 @@ export interface WorkbookPreview {
   };
   totalAmount: number;
   missingVendorCount: number;
-  missingPriceCount: number;
   warnings: string[];
 }
 
@@ -119,7 +118,7 @@ export async function parseWorkbook(
   return {
     detection,
     records: records
-      .filter((record) => record.quantity > 0)
+      .filter((record) => record.quantity > 0 && record.unitPrice > 0)
       .sort(compareVoucherLines),
     warnings
   };
@@ -307,9 +306,6 @@ function parseFormat1(
     if (!vendor) {
       warnings.push(`Missing vendor for ${description} at ${data.sheet.name}!${rowNumber}.`);
     }
-    if (!unitPrice) {
-      warnings.push(`Missing price for ${description} at ${data.sheet.name}!${rowNumber}.`);
-    }
 
     records.push({
       date,
@@ -399,9 +395,6 @@ function parseDayColumnFormat(
 
       if (!vendor) {
         warnings.push(`Missing vendor for ${description} at ${sheet.name}!${rowNumber}.`);
-      }
-      if (!unitPrice) {
-        warnings.push(`Missing price for ${description} at ${sheet.name}!${rowNumber}.`);
       }
 
       for (const [column, day] of header.dayColumns) {
@@ -645,7 +638,6 @@ function buildPreview(parsed: ParsedWorkbook): WorkbookPreview {
         : undefined,
     totalAmount,
     missingVendorCount: parsed.records.filter((record) => !record.vendor).length,
-    missingPriceCount: parsed.records.filter((record) => !record.unitPrice).length,
     warnings: parsed.warnings
   };
 }

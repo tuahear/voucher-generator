@@ -43,7 +43,6 @@ app.innerHTML = `
           <div><dt>Date Range</dt><dd id="range">-</dd></div>
           <div><dt>Total</dt><dd id="total">-</dd></div>
           <div><dt>Missing Vendors</dt><dd id="missing-vendors">-</dd></div>
-          <div><dt>Missing Prices</dt><dd id="missing-prices">-</dd></div>
         </dl>
         <div id="warnings" class="warnings"></div>
       </div>
@@ -143,7 +142,6 @@ function renderPreview(preview: WorkbookPreview): void {
     : "-";
   byId("total").textContent = money(preview.totalAmount);
   byId("missing-vendors").textContent = preview.missingVendorCount.toLocaleString("en-US");
-  byId("missing-prices").textContent = preview.missingPriceCount.toLocaleString("en-US");
 
   const warnings = byId<HTMLDivElement>("warnings");
   const shownWarnings = preview.warnings.slice(0, 8);
@@ -161,7 +159,6 @@ function resetPreview(): void {
   byId("range").textContent = "-";
   byId("total").textContent = "-";
   byId("missing-vendors").textContent = "-";
-  byId("missing-prices").textContent = "-";
   byId("warnings").innerHTML = "";
 }
 
